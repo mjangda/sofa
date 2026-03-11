@@ -632,9 +632,17 @@ def update_supported_devices_in_feed(data, supported_devices_data):
         current_devices = release.get("SupportedDevices", [])
         lookup_devices = final_versions_lookup.get(product_version, [])
 
-        if current_devices:
-            # Version has explicit GDMF devices — keep them as-is,
-            # update cumulative list for future fallback
+        if current_devices and lookup_devices:
+            # Both sources have data — merge any additional devices
+            # from the lookup (e.g. from AssetSets via merge_devices_from_cached_data)
+            merged = merge_device_lists(current_devices, lookup_devices)
+            if len(merged) > len(current_devices):
+                added = sorted(set(merged) - set(current_devices))
+                release["SupportedDevices"] = merged
+                print(f"Final merge for {product_version} added cached devices: {added}")
+            cumulative_devices_by_major[major_version].update(merged)
+        elif current_devices:
+            # Version has explicit devices, no lookup data
             cumulative_devices_by_major[major_version].update(current_devices)
         elif lookup_devices:
             # Has devices from the lookup (injected/cached) — use those
