@@ -387,13 +387,13 @@ def group_versions_by_major(versions: List[Dict], os_type: str) -> Dict[str, Lis
 
 
 def get_latest_version_info(versions: List[Dict]) -> Optional[Dict]:
-    """Get the latest version from a list, preferring higher device count and newer date"""
+    """Get the latest version from a list, preferring newer date then higher device count"""
     if not versions:
         return None
-    
+
     latest = max(versions, key=lambda v: (
-        len(v.get("SupportedDevices", [])),  # Prefer more devices
-        v.get("PostingDate", ""),            # Then newer date
+        v.get("PostingDate", ""),            # Prefer newer date
+        len(v.get("SupportedDevices", [])),  # Then more devices as tiebreaker
         v.get("ProductVersion", "")          # Then version number
     ))
     

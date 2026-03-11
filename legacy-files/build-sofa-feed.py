@@ -548,19 +548,24 @@ def inject_supported_devices(versions, supported_devices_data):
 
 
 def layer_supported_devices(versions):
-    """Layer supported devices within each major version."""
+    """Layer supported devices within each major version.
+    Only fill in devices for versions that have no explicit list;
+    versions with existing GDMF data are left untouched."""
     layered_versions = {}
     for version_dict in versions:
         version_str, devices = next(iter(version_dict.items()))
         major_version = version_str.split(".")[0]
         if major_version not in layered_versions:
             layered_versions[major_version] = []
-        if devices and not layered_versions[major_version]:
-            layered_versions[major_version] = devices.copy()
+        if devices:
+            # Version has explicit devices — keep them as-is and update
+            # the cumulative list for future fallback
+            layered_versions[major_version] = merge_device_lists(
+                layered_versions[major_version], devices
+            )
         else:
-            devices = merge_device_lists(layered_versions[major_version], devices)
-        layered_versions[major_version] = devices
-        version_dict[version_str] = devices
+            # No explicit devices — fall back to cumulative list
+            version_dict[version_str] = layered_versions[major_version].copy()
     return versions
 
 
@@ -618,30 +623,30 @@ def update_supported_devices_in_feed(data, supported_devices_data):
     for _, release in sorted_os_versions:
         product_version = release.get("ProductVersion")
         major_version = product_version.split(".")[0]
-        
+
         # Initialize cumulative devices for this major version if not present
         if major_version not in cumulative_devices_by_major:
             cumulative_devices_by_major[major_version] = set()
 
-        # Get current devices from release, default to empty if none
-        current_devices = set(release.get("SupportedDevices", []))
+        # Get current devices from release
+        current_devices = release.get("SupportedDevices", [])
+        lookup_devices = final_versions_lookup.get(product_version, [])
 
-        # Merge cumulative devices with current devices for this release
-        consolidated_devices = merge_device_lists(
-            cumulative_devices_by_major[major_version],  # cumulative up to this version
-            final_versions_lookup.get(product_version, [])  # additional devices from final lookup
-        )
-
-        # Update the release's SupportedDevices with the consolidated devices
-        added_devices = sorted(set(consolidated_devices) - current_devices)
-        release["SupportedDevices"] = sorted(consolidated_devices)
-        
-        # Update cumulative devices for this major version
-        cumulative_devices_by_major[major_version].update(consolidated_devices)
-
-        # Log added devices if any were added
-        if added_devices:
-            print(f"Final update for {product_version} with added SupportedDevices: {added_devices}")
+        if current_devices:
+            # Version has explicit GDMF devices — keep them as-is,
+            # update cumulative list for future fallback
+            cumulative_devices_by_major[major_version].update(current_devices)
+        elif lookup_devices:
+            # Has devices from the lookup (injected/cached) — use those
+            sorted_lookup = sorted(lookup_devices)
+            release["SupportedDevices"] = sorted_lookup
+            cumulative_devices_by_major[major_version].update(lookup_devices)
+            print(f"Final update for {product_version} with SupportedDevices from lookup: {sorted_lookup}")
+        elif cumulative_devices_by_major[major_version]:
+            # No devices anywhere — fall back to cumulative from earlier versions
+            fallback = sorted(cumulative_devices_by_major[major_version])
+            release["SupportedDevices"] = fallback
+            print(f"Final update for {product_version} with fallback SupportedDevices: {fallback}")
     
     return data
 
@@ -696,8 +701,8 @@ def fetch_latest_os_version_info(
         latest_version = max(
             filtered_versions,
             key=lambda version: (
-                len(version.get("SupportedDevices", [])),  # Prioritize larger device counts
-                datetime.strptime(version["PostingDate"], "%Y-%m-%d")  # Then by latest date
+                datetime.strptime(version["PostingDate"], "%Y-%m-%d"),  # Prioritize latest date
+                len(version.get("SupportedDevices", [])),  # Then by device count as tiebreaker
             )
         )
         return {
